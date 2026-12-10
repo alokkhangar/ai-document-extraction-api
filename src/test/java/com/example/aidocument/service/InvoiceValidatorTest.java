@@ -140,4 +140,39 @@ class InvoiceValidatorTest {
         assertTrue(result.errors().stream()
                 .anyMatch(error -> error.contains("IGST cannot be charged together")));
     }
+
+    @Test
+    void shouldNotTreatUnknownTaxComponentsAsZero() {
+        TaxBreakdown taxes = new TaxBreakdown(
+                new BigDecimal("1935"), new BigDecimal("1935"), null, null);
+
+        assertNull(taxes.totalTax());
+
+        Invoice invoice = new Invoice(
+                new Vendor("ABC Traders", "27ABCDE1234F1Z5"),
+                "INV-TAX-UNKNOWN",
+                LocalDate.of(2026, 8, 10),
+                "XYZ Engineering",
+                List.of(new InvoiceItem("Steel", BigDecimal.ONE, "KG",
+                        new BigDecimal("100"), new BigDecimal("100"))),
+                new BigDecimal("100"),
+                taxes,
+                new BigDecimal("3970"));
+
+        InvoiceValidationResult result = validator.validate(invoice);
+
+        assertFalse(result.valid());
+        assertTrue(result.errors().stream()
+                .anyMatch(error -> error.contains("IGST amount is missing")));
+        assertTrue(result.errors().stream()
+                .anyMatch(error -> error.contains("Other tax amount is missing")));
+        assertFalse(result.errors().stream()
+                .anyMatch(error -> error.contains("Grand total mismatch")));
+    }
+
+    @Test
+    void shouldReturnNullTaxTotalWhenBreakdownIsIncomplete() {
+        assertNull(new TaxBreakdown(
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null).totalTax());
+    }
 }
