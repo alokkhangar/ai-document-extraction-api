@@ -58,4 +58,8 @@ public record Invoice(
     public BigDecimal taxAmount() {
         return taxes == null ? null : taxes.totalTax();
     }
+
+    public BigDecimal getTaxAmount() {
+        return taxAmount();
+    }
 }
