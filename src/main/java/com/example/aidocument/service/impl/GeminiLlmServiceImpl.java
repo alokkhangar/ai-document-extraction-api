@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 @Service
@@ -26,75 +27,47 @@ public class GeminiLlmServiceImpl implements LlmService {
     private final Client geminiClient;
     private final ObjectMapper objectMapper;
 
-    public GeminiLlmServiceImpl(
-            Client geminiClient,
-            ObjectMapper objectMapper) {
-
+    public GeminiLlmServiceImpl(Client geminiClient, ObjectMapper objectMapper) {
         this.geminiClient = geminiClient;
         this.objectMapper = objectMapper;
     }
 
     @Override
     public Invoice extractInvoice(String documentText) {
-
         if (documentText == null || documentText.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Document text cannot be empty"
-            );
+            throw new IllegalArgumentException("Document text cannot be empty");
         }
 
         String prompt = buildPrompt(documentText);
+        GenerateContentConfig config = GenerateContentConfig.builder()
+                .responseMimeType("application/json")
+                .responseSchema(buildInvoiceSchema())
+                .candidateCount(1)
+                .build();
 
-        GenerateContentConfig config =
-                GenerateContentConfig.builder()
-                        .responseMimeType("application/json")
-                        .responseSchema(buildInvoiceSchema())
-                        .candidateCount(1)
-                        .build();
-
-        GenerateContentResponse response =
-                geminiClient.models.generateContent(
-                        "gemini-3.6-flash",
-                        prompt,
-                        config
-                );
+        GenerateContentResponse response = geminiClient.models.generateContent(
+                "gemini-3.6-flash", prompt, config);
 
         String json = response.text();
-
         if (json == null || json.isBlank()) {
-            throw new IllegalStateException(
-                    "Gemini returned an empty response"
-            );
+            throw new IllegalStateException("Gemini returned an empty response");
         }
 
         try {
-
-            InvoiceExtraction extraction =
-                    objectMapper.readValue(
-                            json,
-                            InvoiceExtraction.class
-                    );
-
+            InvoiceExtraction extraction = objectMapper.readValue(json, InvoiceExtraction.class);
             return convertToInvoice(extraction);
-
         } catch (Exception e) {
-
-            throw new IllegalStateException(
-                    "Unable to parse Gemini invoice response",
-                    e
-            );
+            throw new IllegalStateException("Unable to parse Gemini invoice response", e);
         }
     }
 
     private String buildPrompt(String documentText) {
-
         return """
                 You are an invoice data extraction system.
 
                 Extract invoice information from the document text below.
 
                 Rules:
-
                 1. Extract only information explicitly present in the document.
                 2. Do not invent missing values.
                 3. Do not calculate or correct financial values.
@@ -113,177 +86,85 @@ public class GeminiLlmServiceImpl implements LlmService {
     }
 
     private Schema buildInvoiceSchema() {
-
         Schema itemSchema = Schema.builder()
                 .type("OBJECT")
-                .properties(
-                        ImmutableMap.of(
-                                "description",
-                                Schema.builder()
-                                        .type("STRING")
-                                        .build(),
-
-                                "quantity",
-                                Schema.builder()
-                                        .type("NUMBER")
-                                        .build(),
-
-                                "unit",
-                                Schema.builder()
-                                        .type("STRING")
-                                        .build(),
-
-                                "unitPrice",
-                                Schema.builder()
-                                        .type("NUMBER")
-                                        .build(),
-
-                                "amount",
-                                Schema.builder()
-                                        .type("NUMBER")
-                                        .build()
-                        )
-                )
-                .required(
-                        ImmutableList.of(
-                                "description",
-                                "quantity",
-                                "unit",
-                                "unitPrice",
-                                "amount"
-                        )
-                )
+                .properties(ImmutableMap.of(
+                        "description", Schema.builder().type("STRING").build(),
+                        "quantity", Schema.builder().type("NUMBER").build(),
+                        "unit", Schema.builder().type("STRING").build(),
+                        "unitPrice", Schema.builder().type("NUMBER").build(),
+                        "amount", Schema.builder().type("NUMBER").build()))
+                .required(ImmutableList.of("description", "quantity", "unit", "unitPrice", "amount"))
                 .build();
 
         Schema vendorSchema = Schema.builder()
                 .type("OBJECT")
-                .properties(
-                        ImmutableMap.of(
-                                "name",
-                                Schema.builder()
-                                        .type("STRING")
-                                        .build(),
-
-                                "gstin",
-                                Schema.builder()
-                                        .type("STRING")
-                                        .build()
-                        )
-                )
-                .required(
-                        ImmutableList.of(
-                                "name",
-                                "gstin"
-                        )
-                )
+                .properties(ImmutableMap.of(
+                        "name", Schema.builder().type("STRING").build(),
+                        "gstin", Schema.builder().type("STRING").build()))
+                .required(ImmutableList.of("name", "gstin"))
                 .build();
 
         return Schema.builder()
                 .type("OBJECT")
-                .properties(
-                        ImmutableMap.of(
-                                "vendor",
-                                vendorSchema,
-
-                                "invoiceNumber",
-                                Schema.builder()
-                                        .type("STRING")
-                                        .build(),
-
-                                "invoiceDate",
-                                Schema.builder()
-                                        .type("STRING")
-                                        .build(),
-
-                                "customer",
-                                Schema.builder()
-                                        .type("STRING")
-                                        .build(),
-
-                                "items",
-                                Schema.builder()
-                                        .type("ARRAY")
-                                        .items(itemSchema)
-                                        .build(),
-
-                                "subtotal",
-                                Schema.builder()
-                                        .type("NUMBER")
-                                        .build(),
-
-                                "taxAmount",
-                                Schema.builder()
-                                        .type("NUMBER")
-                                        .build(),
-
-                                "taxRate",
-                                Schema.builder()
-                                        .type("NUMBER")
-                                        .build(),
-
-                                "grandTotal",
-                                Schema.builder()
-                                        .type("NUMBER")
-                                        .build()
-                        )
-                )
-                .required(
-                        ImmutableList.of(
-                                "vendor",
-                                "invoiceNumber",
-                                "invoiceDate",
-                                "customer",
-                                "items",
-                                "subtotal",
-                                "taxAmount",
-                                "taxRate",
-                                "grandTotal"
-                        )
-                )
+                .properties(ImmutableMap.of(
+                        "vendor", vendorSchema,
+                        "invoiceNumber", Schema.builder().type("STRING").build(),
+                        "invoiceDate", Schema.builder().type("STRING").build(),
+                        "customer", Schema.builder().type("STRING").build(),
+                        "items", Schema.builder().type("ARRAY").items(itemSchema).build(),
+                        "subtotal", Schema.builder().type("NUMBER").build(),
+                        "taxAmount", Schema.builder().type("NUMBER").build(),
+                        "taxRate", Schema.builder().type("NUMBER").build(),
+                        "grandTotal", Schema.builder().type("NUMBER").build()))
+                .required(ImmutableList.of(
+                        "vendor", "invoiceNumber", "invoiceDate", "customer", "items",
+                        "subtotal", "taxAmount", "taxRate", "grandTotal"))
                 .build();
     }
 
-    private Invoice convertToInvoice(
-            InvoiceExtraction extraction) {
-
+    private Invoice convertToInvoice(InvoiceExtraction extraction) {
         if (extraction.vendor == null) {
-            throw new IllegalStateException(
-                    "Gemini response does not contain vendor information"
-            );
+            throw new IllegalStateException("Gemini response does not contain vendor information");
         }
-
         if (extraction.items == null) {
-            throw new IllegalStateException(
-                    "Gemini response does not contain invoice items"
-            );
+            throw new IllegalStateException("Gemini response does not contain invoice items");
         }
 
-        Vendor vendor = new Vendor(
-                extraction.vendor.name,
-                extraction.vendor.gstin
-        );
-
-        List<InvoiceItem> items =
-                extraction.items.stream()
-                        .map(item -> new InvoiceItem(
-                                item.description,
-                                BigDecimal.valueOf(item.quantity),
-                                item.unit,
-                                BigDecimal.valueOf(item.unitPrice),
-                                BigDecimal.valueOf(item.amount)
-                        ))
-                        .toList();
+        Vendor vendor = new Vendor(extraction.vendor.name, extraction.vendor.gstin);
+        List<InvoiceItem> items = extraction.items.stream()
+                .map(item -> new InvoiceItem(
+                        item.description,
+                        BigDecimal.valueOf(item.quantity),
+                        item.unit,
+                        BigDecimal.valueOf(item.unitPrice),
+                        BigDecimal.valueOf(item.amount)))
+                .toList();
 
         return new Invoice(
                 vendor,
                 extraction.invoiceNumber,
-                LocalDate.parse(extraction.invoiceDate),
+                parseInvoiceDate(extraction.invoiceDate),
                 extraction.customer,
                 items,
                 BigDecimal.valueOf(extraction.subtotal),
                 BigDecimal.valueOf(extraction.taxAmount),
                 BigDecimal.valueOf(extraction.taxRate),
-                BigDecimal.valueOf(extraction.grandTotal)
-        );
+                BigDecimal.valueOf(extraction.grandTotal));
+    }
+
+    /**
+     * Missing or malformed dates are retained as null so validation can require
+     * manual review instead of failing the entire extraction request.
+     */
+    private LocalDate parseInvoiceDate(String invoiceDate) {
+        if (invoiceDate == null || invoiceDate.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(invoiceDate.trim());
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 }
