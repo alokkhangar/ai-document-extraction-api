@@ -12,6 +12,9 @@ import com.example.aidocument.service.OcrService;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -21,21 +24,26 @@ import java.util.List;
 @Service
 public class DocumentServiceImpl implements DocumentService {
 
+    private static final Logger log = LoggerFactory.getLogger(DocumentServiceImpl.class);
+
     private static final String PDF_CONTENT_TYPE = "application/pdf";
     private final LlmService llmService;
     private final InvoiceValidator invoiceValidator;
     private final ConfidenceService confidenceService;
     private final OcrService ocrService;
+    private final boolean ocrDiagnosticsEnabled;
 
     public DocumentServiceImpl(
             LlmService llmService,
             InvoiceValidator invoiceValidator,
             ConfidenceService confidenceService,
-            OcrService ocrService) {
+            OcrService ocrService,
+            @Value(\"${app.ocr.diagnostics.enabled:false}\") boolean ocrDiagnosticsEnabled) {
         this.llmService = llmService;
         this.invoiceValidator = invoiceValidator;
         this.confidenceService = confidenceService;
         this.ocrService = ocrService;
+        this.ocrDiagnosticsEnabled = ocrDiagnosticsEnabled;
     }
 
     @Override
@@ -89,7 +97,13 @@ public class DocumentServiceImpl implements DocumentService {
                 return text;
             }
 
-            return ocrService.extractText(document);
+            String ocrText = ocrService.extractText(document);
+            if (ocrDiagnosticsEnabled) {
+                log.warn(\"OCR diagnostic output enabled. Extracted document text may contain sensitive information:\\n{}\", ocrText);
+            } else {
+                log.debug(\"OCR fallback completed; extracted {} characters\", ocrText == null ? 0 : ocrText.length());
+            }
+            return ocrText;
         } catch (IOException e) {
             throw new IllegalStateException("Unable to read PDF content", e);
         }
