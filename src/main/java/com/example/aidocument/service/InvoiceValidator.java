@@ -93,6 +93,12 @@ public class InvoiceValidator {
         validateTaxComponent("SGST", taxes.sgstAmount(), errors);
         validateTaxComponent("IGST", taxes.igstAmount(), errors);
         validateTaxComponent("Other tax", taxes.otherTaxAmount(), errors);
+
+        if (taxes.igstAmount() != null && taxes.igstAmount().signum() > 0
+                && ((taxes.cgstAmount() != null && taxes.cgstAmount().signum() > 0)
+                || (taxes.sgstAmount() != null && taxes.sgstAmount().signum() > 0))) {
+            errors.add("IGST cannot be charged together with CGST or SGST on the same invoice supply");
+        }
     }
 
     private void validateTaxComponent(String label, BigDecimal amount, List<String> errors) {
