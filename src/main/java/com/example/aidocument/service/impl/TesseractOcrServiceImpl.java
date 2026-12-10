@@ -6,11 +6,14 @@ import net.sourceforge.tess4j.TesseractException;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.awt.image.ConvolveOp;
 import java.awt.image.Kernel;
@@ -19,8 +22,11 @@ import java.io.IOException;
 @Service
 public class TesseractOcrServiceImpl implements OcrService {
 
+    private static final Logger log = LoggerFactory.getLogger(TesseractOcrServiceImpl.class);
     private static final float OCR_DPI = 300;
     private static final int UPSCALE_FACTOR = 2;
+    private static final int ADAPTIVE_WINDOW_RADIUS = 15;
+    private static final double ADAPTIVE_THRESHOLD_FACTOR = 0.20;
 
     private final String tessdataPath;
     private final String language;
@@ -41,19 +47,49 @@ public class TesseractOcrServiceImpl implements OcrService {
             for (int page = 0; page < document.getNumberOfPages(); page++) {
                 BufferedImage rendered = renderer.renderImageWithDPI(page, OCR_DPI, ImageType.GRAY);
                 BufferedImage enhanced = null;
-                BufferedImage binary = null;
+                BufferedImage adaptive = null;
 
                 try {
                     enhanced = upscaleAndSharpen(rendered);
-                    binary = applyOtsuThreshold(enhanced);
+                    adaptive = applyAdaptiveThreshold(enhanced);
 
-                    String enhancedText = runOcr(enhanced, 3);
-                    String binaryText = runOcr(binary, 3);
+                    String bestText = "";
+                    String bestVariant = "none";
+                    int bestScore = 0;
 
-                    String bestText = score(binaryText) > score(enhancedText)
-                            ? binaryText : enhancedText;
+                    // Try common scan orientations. Rotation is performed on the
+                    // already enhanced image to avoid repeatedly processing the source.
+                    for (int angle : new int[]{0, 90, 270}) {
+                        BufferedImage rotatedEnhanced = angle == 0 ? enhanced : rotate(enhanced, angle);
+                        BufferedImage rotatedAdaptive = angle == 0 ? adaptive : rotate(adaptive, angle);
+                        try {
+                            String enhancedText = runOcr(rotatedEnhanced, 3);
+                            int enhancedScore = score(enhancedText);
+                            if (enhancedScore > bestScore) {
+                                bestText = enhancedText;
+                                bestScore = enhancedScore;
+                                bestVariant = "sharpened-" + angle;
+                            }
 
-                    if (bestText != null && !bestText.isBlank()) {
+                            String adaptiveText = runOcr(rotatedAdaptive, 3);
+                            int adaptiveScore = score(adaptiveText);
+                            if (adaptiveScore > bestScore) {
+                                bestText = adaptiveText;
+                                bestScore = adaptiveScore;
+                                bestVariant = "adaptive-" + angle;
+                            }
+                        } finally {
+                            if (angle != 0) {
+                                rotatedEnhanced.flush();
+                                rotatedAdaptive.flush();
+                            }
+                        }
+                    }
+
+                    log.info("OCR page {} selected variant={} textLength={} score={}",
+                            page + 1, bestVariant, bestText.length(), bestScore);
+
+                    if (!bestText.isBlank()) {
                         extractedText.append(bestText).append(System.lineSeparator());
                     }
                 } finally {
@@ -61,8 +97,8 @@ public class TesseractOcrServiceImpl implements OcrService {
                     if (enhanced != null) {
                         enhanced.flush();
                     }
-                    if (binary != null) {
-                        binary.flush();
+                    if (adaptive != null) {
+                        adaptive.flush();
                     }
                 }
             }
@@ -80,14 +116,11 @@ public class TesseractOcrServiceImpl implements OcrService {
         tesseract.setDatapath(tessdataPath);
         tesseract.setLanguage(language);
         tesseract.setPageSegMode(pageSegmentationMode);
+        // BufferedImage OCR input has no reliable physical DPI metadata.
+        tesseract.setVariable("user_defined_dpi", String.valueOf((int) (OCR_DPI * UPSCALE_FACTOR)));
         return tesseract.doOCR(image);
     }
 
-    /**
-     * Enlarges the rendered page and applies a mild sharpening filter.
-     * Upscaling improves processing of small glyphs but cannot restore detail
-     * that was absent from the original scan.
-     */
     private BufferedImage upscaleAndSharpen(BufferedImage source) {
         int width = source.getWidth() * UPSCALE_FACTOR;
         int height = source.getHeight() * UPSCALE_FACTOR;
@@ -114,69 +147,88 @@ public class TesseractOcrServiceImpl implements OcrService {
     }
 
     /**
-     * Computes a global Otsu threshold and creates a black-and-white OCR variant.
+     * Local mean/variance thresholding handles uneven illumination better than
+     * one global threshold. Integral images keep the operation linear in pixels.
      */
-    private BufferedImage applyOtsuThreshold(BufferedImage source) {
-        int[] histogram = new int[256];
+    private BufferedImage applyAdaptiveThreshold(BufferedImage source) {
         int width = source.getWidth();
         int height = source.getHeight();
+        long[][] sum = new long[height + 1][width + 1];
+        long[][] squaredSum = new long[height + 1][width + 1];
 
+        for (int y = 1; y <= height; y++) {
+            long rowSum = 0;
+            long rowSquaredSum = 0;
+            for (int x = 1; x <= width; x++) {
+                int value = source.getRaster().getSample(x - 1, y - 1, 0);
+                rowSum += value;
+                rowSquaredSum += (long) value * value;
+                sum[y][x] = sum[y - 1][x] + rowSum;
+                squaredSum[y][x] = squaredSum[y - 1][x] + rowSquaredSum;
+            }
+        }
+
+        BufferedImage result = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY);
         for (int y = 0; y < height; y++) {
+            int top = Math.max(0, y - ADAPTIVE_WINDOW_RADIUS);
+            int bottom = Math.min(height - 1, y + ADAPTIVE_WINDOW_RADIUS);
             for (int x = 0; x < width; x++) {
-                histogram[source.getRaster().getSample(x, y, 0)]++;
-            }
-        }
+                int left = Math.max(0, x - ADAPTIVE_WINDOW_RADIUS);
+                int right = Math.min(width - 1, x + ADAPTIVE_WINDOW_RADIUS);
+                long area = (long) (right - left + 1) * (bottom - top + 1);
 
-        int total = width * height;
-        long sum = 0;
-        for (int i = 0; i < histogram.length; i++) {
-            sum += (long) i * histogram[i];
-        }
-
-        long backgroundSum = 0;
-        int backgroundWeight = 0;
-        double maxVariance = -1;
-        int threshold = 127;
-
-        for (int i = 0; i < histogram.length; i++) {
-            backgroundWeight += histogram[i];
-            if (backgroundWeight == 0) {
-                continue;
-            }
-
-            int foregroundWeight = total - backgroundWeight;
-            if (foregroundWeight == 0) {
-                break;
-            }
-
-            backgroundSum += (long) i * histogram[i];
-            double backgroundMean = (double) backgroundSum / backgroundWeight;
-            double foregroundMean = (double) (sum - backgroundSum) / foregroundWeight;
-            double difference = backgroundMean - foregroundMean;
-            double variance = (double) backgroundWeight * foregroundWeight
-                    * difference * difference;
-
-            if (variance > maxVariance) {
-                maxVariance = variance;
-                threshold = i;
-            }
-        }
-
-        BufferedImage binary = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY);
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
+                long localSum = rectangleSum(sum, left, top, right, bottom);
+                long localSquaredSum = rectangleSum(squaredSum, left, top, right, bottom);
+                double mean = (double) localSum / area;
+                double variance = Math.max(0d, (double) localSquaredSum / area - mean * mean);
+                double standardDeviation = Math.sqrt(variance);
+                double threshold = mean * (1d - ADAPTIVE_THRESHOLD_FACTOR
+                        * (1d - standardDeviation / 128d));
                 int value = source.getRaster().getSample(x, y, 0);
-                binary.getRaster().setSample(x, y, 0, value > threshold ? 1 : 0);
+                result.getRaster().setSample(x, y, 0, value > threshold ? 1 : 0);
             }
         }
-        return binary;
+        return result;
+    }
+
+    private long rectangleSum(long[][] integral, int left, int top, int right, int bottom) {
+        int x1 = left;
+        int y1 = top;
+        int x2 = right + 1;
+        int y2 = bottom + 1;
+        return integral[y2][x2] - integral[y1][x2]
+                - integral[y2][x1] + integral[y1][x1];
+    }
+
+    private BufferedImage rotate(BufferedImage source, int angle) {
+        boolean quarterTurn = angle == 90 || angle == 270;
+        int width = quarterTurn ? source.getHeight() : source.getWidth();
+        int height = quarterTurn ? source.getWidth() : source.getHeight();
+        BufferedImage rotated = new BufferedImage(width, height, source.getType());
+
+        Graphics2D graphics = rotated.createGraphics();
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            AffineTransform transform = new AffineTransform();
+            if (angle == 90) {
+                transform.translate(width, 0);
+                transform.rotate(Math.PI / 2);
+            } else if (angle == 270) {
+                transform.translate(0, height);
+                transform.rotate(-Math.PI / 2);
+            }
+            graphics.drawImage(source, transform, null);
+        } finally {
+            graphics.dispose();
+        }
+        return rotated;
     }
 
     private int score(String text) {
         if (text == null || text.isBlank()) {
             return 0;
         }
-
         int alphanumeric = 0;
         int letters = 0;
         int digits = 0;
@@ -191,9 +243,6 @@ public class TesseractOcrServiceImpl implements OcrService {
                 }
             }
         }
-
-        // Prefer readable content, with a modest preference for text containing
-        // both words and numeric values typical of invoices.
         return alphanumeric + Math.min(letters, digits) * 2;
     }
 }
