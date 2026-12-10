@@ -68,28 +68,47 @@ public class GeminiLlmServiceImpl implements LlmService {
         return """
                 You are a conservative invoice data extraction system. Accuracy is more important than filling every field.
 
-                Extract invoice information only from the supplied document text.
-                Never invent, infer, recalculate, normalize, or silently correct a value.
-                Preserve invoice number and vendor name exactly as printed where legible.
-                Extract every line item and preserve the printed quantity, unit price, and line amount.
-                Read subtotal and grand total from their explicitly labelled printed fields.
-                Do not substitute a tax amount for subtotal or grand total.
-                Do not derive subtotal or grand total from line items when the printed total is missing or unreadable.
-                Convert a readable invoice date to yyyy-MM-dd.
+                Extract invoice information only from the supplied OCR text. OCR may separate table labels and values
+                because columns or page regions were read in different passes. Use nearby row order and column context
+                only when the relationship is unambiguous. Never pair an amount with a label merely because it is nearby.
+
+                Header and identity:
+                - Extract vendor name from the issuer/supplier header, not the buyer/customer block.
+                - GSTIN alone is not a vendor name.
+                - Preserve invoice number exactly as printed where legible. If OCR characters are ambiguous, do not guess.
+                - Convert a readable invoice date to yyyy-MM-dd.
+
+                Line-item table:
+                - Match each description with its own quantity, unit price, and amount by table row.
+                - Preserve the printed amount even when quantity multiplied by unit price differs.
+                - Never calculate, repair, or replace a printed amount.
+                - If OCR does not make the row association clear, return -1 for the uncertain numeric field.
+
+                Invoice totals:
+                - Read subtotal and grand total from their explicitly labelled printed fields.
+                - Do not substitute an item amount or tax amount for subtotal or grand total.
+                - OCR may list labels first and then amounts in a separate column. Pair values by the same table row/order
+                  only if the complete sequence is unambiguous.
+                - Do not derive subtotal or grand total from line items or taxes.
 
                 Tax extraction:
                 - Extract CGST, SGST, and IGST as separate amounts when printed.
-                - Use 0 only when the document clearly indicates that a tax component is not applicable or its amount is explicitly zero.
-                - Put other separately labelled tax amounts (for example cess) in otherTaxAmount.
-                - Never put the combined tax total into CGST, SGST, or IGST.
-                - If a numeric value is missing or unreadable, return -1. Do not use 0 to represent unreadable data.
+                - For an intra-state invoice where CGST and SGST are explicitly shown, set IGST to 0 because it is
+                  not applicable. For an inter-state invoice where IGST is explicitly shown, set CGST and SGST to 0.
+                - Set otherTaxAmount to 0 only when no additional tax component is shown or indicated.
+                - If a tax component is shown but its amount is unreadable, return -1 for that component.
+                - Never infer a tax amount by copying another component or multiplying a tax rate.
+                - Never put a combined tax total into CGST, SGST, or IGST.
 
                 Numeric fields:
-                - Return the printed numeric value as a JSON number.
-                - Return -1 for any missing or unreadable numeric value, including item quantity, unit price, item amount, subtotal, tax component, and grand total.
-                - Do not calculate or correct financial values.
+                - Return printed numeric values as JSON numbers, without currency symbols or grouping separators.
+                - Return -1 for missing or unreadable numeric values, including item quantity, unit price, item amount,
+                  subtotal, tax component, and grand total. Conversion maps -1 to null.
+                - Use 0 only for a printed zero or a tax component that is clearly not applicable under the rules above.
 
-                Document text:
+                Return only the required JSON object matching the schema.
+
+                OCR document text:
                 %s
                 """.formatted(documentText);
     }
