@@ -28,19 +28,34 @@ public record Invoice(
         @Valid
         List<InvoiceItem> items,
 
-        @NotNull
         @PositiveOrZero
         BigDecimal subtotal,
 
-        @NotNull
-        @PositiveOrZero
-        BigDecimal taxAmount,
+        @Valid
+        TaxBreakdown taxes,
 
-        @PositiveOrZero
-        BigDecimal taxRate,
-
-        @NotNull
         @PositiveOrZero
         BigDecimal grandTotal
 ) {
+    /**
+     * Backward-compatible constructor for callers using the previous flat tax model.
+     * The old combined tax amount is retained as otherTaxAmount rather than
+     * incorrectly assigning it to CGST, SGST, or IGST.
+     */
+    public Invoice(Vendor vendor, String invoiceNumber, LocalDate invoiceDate,
+                   String customer, List<InvoiceItem> items, BigDecimal subtotal,
+                   BigDecimal taxAmount, BigDecimal taxRate, BigDecimal grandTotal) {
+        this(vendor, invoiceNumber, invoiceDate, customer, items, subtotal,
+                taxAmount == null ? null : new TaxBreakdown(
+                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, taxAmount),
+                grandTotal);
+    }
+
+    /**
+     * Compatibility accessor for consumers that still need a combined tax value.
+     * The canonical response also exposes the individual tax components in taxes.
+     */
+    public BigDecimal taxAmount() {
+        return taxes == null ? null : taxes.totalTax();
+    }
 }
