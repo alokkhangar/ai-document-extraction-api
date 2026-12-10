@@ -89,6 +89,15 @@ public class InvoiceValidator {
             return;
         }
 
+        if (taxes.combinedTaxAmount() != null) {
+            if (taxes.combinedTaxAmount().signum() < 0) {
+                errors.add("Combined tax amount cannot be negative");
+            }
+            // A single printed tax line does not establish CGST/SGST/IGST allocation.
+            // Do not require or invent component amounts in this case.
+            return;
+        }
+
         validateTaxComponent("CGST", taxes.cgstAmount(), errors);
         validateTaxComponent("SGST", taxes.sgstAmount(), errors);
         validateTaxComponent("IGST", taxes.igstAmount(), errors);
