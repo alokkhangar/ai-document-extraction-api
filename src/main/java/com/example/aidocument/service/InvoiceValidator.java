@@ -3,6 +3,7 @@ package com.example.aidocument.service;
 import com.example.aidocument.model.Invoice;
 import com.example.aidocument.model.InvoiceItem;
 import com.example.aidocument.model.InvoiceValidationResult;
+import com.example.aidocument.model.TaxBreakdown;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -28,8 +29,8 @@ public class InvoiceValidator {
 
         validateLineItems(invoice, errors);
         validateSubtotal(invoice, errors);
+        validateTax(invoice.taxes(), errors);
         validateGrandTotal(invoice, errors);
-        validateTax(invoice, errors);
 
         return new InvoiceValidationResult(errors.isEmpty(), errors);
     }
@@ -41,7 +42,25 @@ public class InvoiceValidator {
         }
 
         BigDecimal calculatedSubtotal = BigDecimal.ZERO;
+        boolean allLineAmountsAvailable = true;
+
         for (InvoiceItem item : invoice.items()) {
+            if (item == null) {
+                errors.add("Invoice contains an empty line item");
+                allLineAmountsAvailable = false;
+                continue;
+            }
+            if (item.quantity() == null || item.unitPrice() == null || item.amount() == null) {
+                errors.add("Line item has missing quantity, unit price, or amount: " + item.description());
+                allLineAmountsAvailable = false;
+                continue;
+            }
+            if (item.quantity().signum() < 0 || item.unitPrice().signum() < 0 || item.amount().signum() < 0) {
+                errors.add("Line item contains a negative numeric value: " + item.description());
+                allLineAmountsAvailable = false;
+                continue;
+            }
+
             BigDecimal calculatedAmount = item.quantity().multiply(item.unitPrice());
             if (calculatedAmount.subtract(item.amount()).abs().compareTo(TOLERANCE) > 0) {
                 errors.add("Line item amount mismatch for: " + item.description());
@@ -49,32 +68,64 @@ public class InvoiceValidator {
             calculatedSubtotal = calculatedSubtotal.add(item.amount());
         }
 
-        if (calculatedSubtotal.subtract(invoice.subtotal()).abs().compareTo(TOLERANCE) > 0) {
+        if (allLineAmountsAvailable && invoice.subtotal() != null
+                && calculatedSubtotal.subtract(invoice.subtotal()).abs().compareTo(TOLERANCE) > 0) {
             errors.add("Subtotal mismatch. Expected: " + calculatedSubtotal
                     + ", Actual: " + invoice.subtotal());
         }
     }
 
     private void validateSubtotal(Invoice invoice, List<String> errors) {
-        if (invoice.subtotal().compareTo(BigDecimal.ZERO) < 0) {
+        if (invoice.subtotal() == null) {
+            errors.add("Subtotal is missing or could not be read; manual review required");
+        } else if (invoice.subtotal().signum() < 0) {
             errors.add("Subtotal cannot be negative");
         }
     }
 
+    private void validateTax(TaxBreakdown taxes, List<String> errors) {
+        if (taxes == null) {
+            errors.add("Tax breakdown is missing; manual review required");
+            return;
+        }
+
+        validateTaxComponent("CGST", taxes.cgstAmount(), errors);
+        validateTaxComponent("SGST", taxes.sgstAmount(), errors);
+        validateTaxComponent("IGST", taxes.igstAmount(), errors);
+        validateTaxComponent("Other tax", taxes.otherTaxAmount(), errors);
+    }
+
+    private void validateTaxComponent(String label, BigDecimal amount, List<String> errors) {
+        if (amount == null) {
+            errors.add(label + " amount is missing or could not be read; manual review required");
+        } else if (amount.signum() < 0) {
+            errors.add(label + " amount cannot be negative");
+        }
+    }
+
     private void validateGrandTotal(Invoice invoice, List<String> errors) {
-        BigDecimal expectedGrandTotal = invoice.subtotal().add(invoice.taxAmount());
+        if (invoice.grandTotal() == null) {
+            errors.add("Grand total is missing or could not be read; manual review required");
+            return;
+        }
+        if (invoice.grandTotal().signum() < 0) {
+            errors.add("Grand total cannot be negative");
+            return;
+        }
+        if (invoice.subtotal() == null || invoice.taxes() == null
+                || hasMissingTaxComponent(invoice.taxes())) {
+            return;
+        }
+
+        BigDecimal expectedGrandTotal = invoice.subtotal().add(invoice.taxes().totalTax());
         if (expectedGrandTotal.subtract(invoice.grandTotal()).abs().compareTo(TOLERANCE) > 0) {
             errors.add("Grand total mismatch. Expected: " + expectedGrandTotal
                     + ", Actual: " + invoice.grandTotal());
         }
     }
 
-    private void validateTax(Invoice invoice, List<String> errors) {
-        if (invoice.taxRate() != null && invoice.taxRate().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Tax rate cannot be negative");
-        }
-        if (invoice.taxAmount().compareTo(BigDecimal.ZERO) < 0) {
-            errors.add("Tax amount cannot be negative");
-        }
+    private boolean hasMissingTaxComponent(TaxBreakdown taxes) {
+        return taxes.cgstAmount() == null || taxes.sgstAmount() == null
+                || taxes.igstAmount() == null || taxes.otherTaxAmount() == null;
     }
 }
