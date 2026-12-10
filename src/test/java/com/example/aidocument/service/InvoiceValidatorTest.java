@@ -3,6 +3,7 @@ package com.example.aidocument.service;
 import com.example.aidocument.model.Invoice;
 import com.example.aidocument.model.InvoiceItem;
 import com.example.aidocument.model.InvoiceValidationResult;
+import com.example.aidocument.model.TaxBreakdown;
 import com.example.aidocument.model.Vendor;
 import org.junit.jupiter.api.Test;
 
