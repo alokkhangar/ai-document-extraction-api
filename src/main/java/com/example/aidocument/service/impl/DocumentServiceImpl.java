@@ -38,7 +38,7 @@ public class DocumentServiceImpl implements DocumentService {
             InvoiceValidator invoiceValidator,
             ConfidenceService confidenceService,
             OcrService ocrService,
-            @Value(\"${app.ocr.diagnostics.enabled:false}\") boolean ocrDiagnosticsEnabled) {
+            @Value("${app.ocr.diagnostics.enabled:false}") boolean ocrDiagnosticsEnabled) {
         this.llmService = llmService;
         this.invoiceValidator = invoiceValidator;
         this.confidenceService = confidenceService;
@@ -99,9 +99,9 @@ public class DocumentServiceImpl implements DocumentService {
 
             String ocrText = ocrService.extractText(document);
             if (ocrDiagnosticsEnabled) {
-                log.warn(\"OCR diagnostic output enabled. Extracted document text may contain sensitive information:\\n{}\", ocrText);
+                log.warn("OCR diagnostic output enabled. Extracted document text may contain sensitive information:\\n{}", ocrText);
             } else {
-                log.debug(\"OCR fallback completed; extracted {} characters\", ocrText == null ? 0 : ocrText.length());
+                log.debug("OCR fallback completed; extracted {} characters", ocrText == null ? 0 : ocrText.length());
             }
             return ocrText;
         } catch (IOException e) {
