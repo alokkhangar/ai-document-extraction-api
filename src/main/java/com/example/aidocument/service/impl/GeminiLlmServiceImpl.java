@@ -79,10 +79,22 @@ public class GeminiLlmServiceImpl implements LlmService {
                 - Convert a readable invoice date to yyyy-MM-dd.
 
                 Line-item table:
-                - Match each description with its own quantity, unit price, and amount by table row.
-                - Preserve the printed amount even when quantity multiplied by unit price differs.
-                - Never calculate, repair, or replace a printed amount.
-                - If OCR does not make the row association clear, return -1 for the uncertain numeric field.
+                - Treat the table as distinct columns: Description, Qty, Unit Price, and Amount. Extract each value
+                  from the correct column in the same horizontal row; never interchange Unit Price and Amount.
+                - Read the Unit Price cell directly. Do not derive unitPrice by dividing Amount by Qty, and do not
+                  copy a value from the Amount column into unitPrice.
+                - Read the Amount cell directly. Do not calculate, repair, or replace a printed amount.
+                - For every row, use Qty × Unit Price = Amount only as a consistency check after reading all three
+                  printed cells independently. Arithmetic may help identify a likely OCR digit error, but it must not
+                  override the visible OCR evidence or be used to invent a value.
+                - When OCR text is flattened or columns are separated, reconstruct rows using the table's column
+                  order and the sequence of values. Keep the value sequences aligned by row: the first Qty, first
+                  Unit Price, and first Amount belong to the first description, and so on, only when the sequences
+                  have the same row count and order.
+                - Pay particular attention to visually similar digits in prices (for example 2,200.00 vs 2,500.00).
+                  Re-examine the OCR text and any repeated/region OCR evidence before choosing a digit.
+                - If the correct column or row association, or a digit in the printed value, remains ambiguous, return
+                  -1 for that numeric field rather than guessing.
 
                 Invoice totals:
                 - Read subtotal and grand total from their explicitly labelled printed fields.
