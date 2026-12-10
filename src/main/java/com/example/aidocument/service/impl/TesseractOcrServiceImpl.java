@@ -91,6 +91,20 @@ public class TesseractOcrServiceImpl implements OcrService {
                         }
                     }
 
+                    // Invoice identity is commonly placed in the upper region and
+                    // totals near the bottom. Re-read these regions separately so
+                    // full-page layout segmentation does not bury small text.
+                    if (bestVariant.contains("-0-")) {
+                        String headerText = runOcr(crop(enhanced, 0, 0.38), 6);
+                        String summaryText = runOcr(crop(enhanced, 0.55, 0.45), 6);
+                        if (headerText != null && !headerText.isBlank()) {
+                            bestText += "\\n\\n[HEADER REGION OCR - top 38%]\\n" + headerText;
+                        }
+                        if (summaryText != null && !summaryText.isBlank()) {
+                            bestText += "\\n\\n[FINANCIAL SUMMARY REGION OCR - bottom 45%]\\n" + summaryText;
+                        }
+                    }
+
                     log.info("OCR page {} selected variant={} textLength={} score={}",
                             page + 1, bestVariant, bestText.length(), bestScore);
 
@@ -113,6 +127,22 @@ public class TesseractOcrServiceImpl implements OcrService {
         }
 
         return extractedText.toString().trim();
+    }
+
+    private BufferedImage crop(BufferedImage source, double yFraction, double heightFraction) {
+        int y = Math.max(0, Math.min(source.getHeight() - 1,
+                (int) Math.round(source.getHeight() * yFraction)));
+        int height = Math.max(1, Math.min(source.getHeight() - y,
+                (int) Math.round(source.getHeight() * heightFraction)));
+        BufferedImage view = source.getSubimage(0, y, source.getWidth(), height);
+        BufferedImage copy = new BufferedImage(view.getWidth(), view.getHeight(), BufferedImage.TYPE_BYTE_GRAY);
+        Graphics2D graphics = copy.createGraphics();
+        try {
+            graphics.drawImage(view, 0, 0, null);
+        } finally {
+            graphics.dispose();
+        }
+        return copy;
     }
 
     private String runOcr(BufferedImage image, int pageSegmentationMode)
