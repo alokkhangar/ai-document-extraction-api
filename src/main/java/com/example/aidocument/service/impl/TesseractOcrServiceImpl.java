@@ -1,7 +1,6 @@
 package com.example.aidocument.service.impl;
 
 import com.example.aidocument.service.OcrService;
-import net.sourceforge.tess4j.ITessAPI;
 import net.sourceforge.tess4j.Tesseract;
 import net.sourceforge.tess4j.TesseractException;
 import org.apache.pdfbox.rendering.ImageType;
@@ -48,7 +47,7 @@ public class TesseractOcrServiceImpl implements OcrService {
                     enhanced = upscaleAndSharpen(rendered);
                     binary = applyOtsuThreshold(enhanced);
 
-                    String enhancedText = runOcr(enhanced, ITessAPI.TessPageSegMode.PSM_AUTO);
+                    String enhancedText = runOcr(enhanced, 3);
                     String binaryText = runOcr(binary, ITessAPI.TessPageSegMode.PSM_AUTO);
 
                     String bestText = score(binaryText) > score(enhancedText)
