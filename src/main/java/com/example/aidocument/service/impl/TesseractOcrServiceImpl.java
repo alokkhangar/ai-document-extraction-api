@@ -48,7 +48,7 @@ public class TesseractOcrServiceImpl implements OcrService {
                     binary = applyOtsuThreshold(enhanced);
 
                     String enhancedText = runOcr(enhanced, 3);
-                    String binaryText = runOcr(binary, ITessAPI.TessPageSegMode.PSM_AUTO);
+                    String binaryText = runOcr(binary, 3);
 
                     String bestText = score(binaryText) > score(enhancedText)
                             ? binaryText : enhancedText;
@@ -80,7 +80,6 @@ public class TesseractOcrServiceImpl implements OcrService {
         tesseract.setDatapath(tessdataPath);
         tesseract.setLanguage(language);
         tesseract.setPageSegMode(pageSegmentationMode);
-        tesseract.setTessVariable("preserve_interword_spaces", "1");
         return tesseract.doOCR(image);
     }
 
