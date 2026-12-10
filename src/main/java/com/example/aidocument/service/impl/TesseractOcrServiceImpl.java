@@ -63,20 +63,25 @@ public class TesseractOcrServiceImpl implements OcrService {
                         BufferedImage rotatedEnhanced = angle == 0 ? enhanced : rotate(enhanced, angle);
                         BufferedImage rotatedAdaptive = angle == 0 ? adaptive : rotate(adaptive, angle);
                         try {
-                            String enhancedText = runOcr(rotatedEnhanced, 3);
-                            int enhancedScore = score(enhancedText);
-                            if (enhancedScore > bestScore) {
-                                bestText = enhancedText;
-                                bestScore = enhancedScore;
-                                bestVariant = "sharpened-" + angle;
-                            }
+                            // PSM 3 handles automatic page layout. PSM 6 and 11
+                            // are also useful for invoices with separated table regions.
+                            int[] segmentationModes = angle == 0 ? new int[]{3, 6, 11} : new int[]{3};
+                            for (int psm : segmentationModes) {
+                                String enhancedText = runOcr(rotatedEnhanced, psm);
+                                int enhancedScore = score(enhancedText);
+                                if (enhancedScore > bestScore) {
+                                    bestText = enhancedText;
+                                    bestScore = enhancedScore;
+                                    bestVariant = "sharpened-" + angle + "-psm" + psm;
+                                }
 
-                            String adaptiveText = runOcr(rotatedAdaptive, 3);
-                            int adaptiveScore = score(adaptiveText);
-                            if (adaptiveScore > bestScore) {
-                                bestText = adaptiveText;
-                                bestScore = adaptiveScore;
-                                bestVariant = "adaptive-" + angle;
+                                String adaptiveText = runOcr(rotatedAdaptive, psm);
+                                int adaptiveScore = score(adaptiveText);
+                                if (adaptiveScore > bestScore) {
+                                    bestText = adaptiveText;
+                                    bestScore = adaptiveScore;
+                                    bestVariant = "adaptive-" + angle + "-psm" + psm;
+                                }
                             }
                         } finally {
                             if (angle != 0) {
@@ -226,9 +231,11 @@ public class TesseractOcrServiceImpl implements OcrService {
         if (text == null || text.isBlank()) {
             return 0;
         }
+
         int alphanumeric = 0;
         int letters = 0;
         int digits = 0;
+        int noisySymbols = 0;
         for (int i = 0; i < text.length(); i++) {
             char character = text.charAt(i);
             if (Character.isLetterOrDigit(character)) {
@@ -238,8 +245,30 @@ public class TesseractOcrServiceImpl implements OcrService {
                 } else {
                     digits++;
                 }
+            } else if (!Character.isWhitespace(character)
+                    && character != '.' && character != ',' && character != ':'
+                    && character != '-' && character != '/' && character != '%'
+                    && character != '(' && character != ')') {
+                noisySymbols++;
             }
         }
-        return alphanumeric + Math.min(letters, digits) * 2;
+
+        // Prefer invoice-specific readable anchors over long strings of OCR noise.
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        String[] anchors = {
+                "invoice", "gstin", "subtotal", "grand total", "total",
+                "cgst", "sgst", "igst", "amount", "quantity",
+                "description", "date", "customer", "vendor", "payment"
+        };
+        int anchorHits = 0;
+        for (String anchor : anchors) {
+            int index = -1;
+            while ((index = lower.indexOf(anchor, index + 1)) >= 0) {
+                anchorHits++;
+            }
+        }
+
+        return alphanumeric + Math.min(letters, digits) * 2
+                + anchorHits * 40 - noisySymbols * 2;
     }
 }
