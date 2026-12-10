@@ -31,6 +31,9 @@ app:
     # Override TESSDATA_PREFIX for Linux/container deployments.
     tesseract-data-path: ${TESSDATA_PREFIX:C:/Program Files/Tesseract-OCR/tessdata}
     language: ${TESSERACT_LANGUAGE:eng}
+    # Enable only for local OCR troubleshooting; logs may contain sensitive invoice data.
+    diagnostics:
+      enabled: ${OCR_DIAGNOSTICS_ENABLED:false}
 
 server:
   port: 8080
