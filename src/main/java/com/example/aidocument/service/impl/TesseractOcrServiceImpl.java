@@ -147,57 +147,54 @@ public class TesseractOcrServiceImpl implements OcrService {
     }
 
     /**
-     * Local mean/variance thresholding handles uneven illumination better than
-     * one global threshold. Integral images keep the operation linear in pixels.
+     * Local mean thresholding handles uneven illumination without allocating
+     * full-page integral images. The rolling window uses O(width) extra memory.
      */
     private BufferedImage applyAdaptiveThreshold(BufferedImage source) {
         int width = source.getWidth();
         int height = source.getHeight();
-        long[][] sum = new long[height + 1][width + 1];
-        long[][] squaredSum = new long[height + 1][width + 1];
-
-        for (int y = 1; y <= height; y++) {
-            long rowSum = 0;
-            long rowSquaredSum = 0;
-            for (int x = 1; x <= width; x++) {
-                int value = source.getRaster().getSample(x - 1, y - 1, 0);
-                rowSum += value;
-                rowSquaredSum += (long) value * value;
-                sum[y][x] = sum[y - 1][x] + rowSum;
-                squaredSum[y][x] = squaredSum[y - 1][x] + rowSquaredSum;
-            }
-        }
-
+        long[] verticalSums = new long[width];
         BufferedImage result = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY);
+
         for (int y = 0; y < height; y++) {
-            int top = Math.max(0, y - ADAPTIVE_WINDOW_RADIUS);
-            int bottom = Math.min(height - 1, y + ADAPTIVE_WINDOW_RADIUS);
+            int rowToAdd = Math.min(height - 1, y + ADAPTIVE_WINDOW_RADIUS);
+            int rowToRemove = y - ADAPTIVE_WINDOW_RADIUS - 1;
+
+            for (int x = 0; x < width; x++) {
+                verticalSums[x] += source.getRaster().getSample(x, rowToAdd, 0);
+                if (rowToRemove >= 0) {
+                    verticalSums[x] -= source.getRaster().getSample(x, rowToRemove, 0);
+                }
+            }
+
+            int verticalCount = Math.min(height - 1, y + ADAPTIVE_WINDOW_RADIUS)
+                    - Math.max(0, y - ADAPTIVE_WINDOW_RADIUS) + 1;
+            int right = Math.min(width - 1, ADAPTIVE_WINDOW_RADIUS);
+            long horizontalSum = 0;
+            for (int x = 0; x <= right; x++) {
+                horizontalSum += verticalSums[x];
+            }
+
             for (int x = 0; x < width; x++) {
                 int left = Math.max(0, x - ADAPTIVE_WINDOW_RADIUS);
-                int right = Math.min(width - 1, x + ADAPTIVE_WINDOW_RADIUS);
-                long area = (long) (right - left + 1) * (bottom - top + 1);
-
-                long localSum = rectangleSum(sum, left, top, right, bottom);
-                long localSquaredSum = rectangleSum(squaredSum, left, top, right, bottom);
-                double mean = (double) localSum / area;
-                double variance = Math.max(0d, (double) localSquaredSum / area - mean * mean);
-                double standardDeviation = Math.sqrt(variance);
-                double threshold = mean * (1d - ADAPTIVE_THRESHOLD_FACTOR
-                        * (1d - standardDeviation / 128d));
+                right = Math.min(width - 1, x + ADAPTIVE_WINDOW_RADIUS);
+                int horizontalCount = right - left + 1;
+                double localMean = (double) horizontalSum / (verticalCount * horizontalCount);
+                double threshold = localMean - 10d;
                 int value = source.getRaster().getSample(x, y, 0);
                 result.getRaster().setSample(x, y, 0, value > threshold ? 1 : 0);
+
+                int columnToRemove = x - ADAPTIVE_WINDOW_RADIUS;
+                int columnToAdd = x + ADAPTIVE_WINDOW_RADIUS + 1;
+                if (columnToRemove >= 0) {
+                    horizontalSum -= verticalSums[columnToRemove];
+                }
+                if (columnToAdd < width) {
+                    horizontalSum += verticalSums[columnToAdd];
+                }
             }
         }
         return result;
-    }
-
-    private long rectangleSum(long[][] integral, int left, int top, int right, int bottom) {
-        int x1 = left;
-        int y1 = top;
-        int x2 = right + 1;
-        int y2 = bottom + 1;
-        return integral[y2][x2] - integral[y1][x2]
-                - integral[y2][x1] + integral[y1][x1];
     }
 
     private BufferedImage rotate(BufferedImage source, int angle) {
