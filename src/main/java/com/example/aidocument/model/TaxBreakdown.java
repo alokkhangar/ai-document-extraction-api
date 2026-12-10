@@ -19,6 +19,10 @@ public record TaxBreakdown(
                 .add(zeroIfNull(otherTaxAmount));
     }
 
+    public BigDecimal getTotalTax() {
+        return totalTax();
+    }
+
     private static BigDecimal zeroIfNull(BigDecimal value) {
         return value == null ? BigDecimal.ZERO : value;
     }
