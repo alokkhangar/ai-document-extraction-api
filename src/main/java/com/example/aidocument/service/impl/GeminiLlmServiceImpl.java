@@ -2,6 +2,7 @@ package com.example.aidocument.service.impl;
 
 import com.example.aidocument.model.Invoice;
 import com.example.aidocument.model.InvoiceItem;
+import com.example.aidocument.model.TaxBreakdown;
 import com.example.aidocument.model.Vendor;
 import com.example.aidocument.model.llm.InvoiceExtraction;
 import com.example.aidocument.service.LlmService;
@@ -23,6 +24,8 @@ import java.util.List;
 @Service
 @Profile("gemini")
 public class GeminiLlmServiceImpl implements LlmService {
+
+    private static final double MISSING_NUMBER = -1d;
 
     private final Client geminiClient;
     private final ObjectMapper objectMapper;
@@ -63,26 +66,36 @@ public class GeminiLlmServiceImpl implements LlmService {
 
     private String buildPrompt(String documentText) {
         return """
-                You are an invoice data extraction system.
+                You are a conservative invoice data extraction system. Accuracy is more important than filling every field.
 
-                Extract invoice information from the document text below.
+                Extract invoice information only from the supplied document text.
+                Never invent, infer, recalculate, normalize, or silently correct a value.
+                Preserve invoice number and vendor name exactly as printed where legible.
+                Extract every line item and preserve the printed quantity, unit price, and line amount.
+                Read subtotal and grand total from their explicitly labelled printed fields.
+                Do not substitute a tax amount for subtotal or grand total.
+                Do not derive subtotal or grand total from line items when the printed total is missing or unreadable.
+                Convert a readable invoice date to yyyy-MM-dd.
 
-                Rules:
-                1. Extract only information explicitly present in the document.
-                2. Do not invent missing values.
-                3. Do not calculate or correct financial values.
-                4. Preserve the invoice number exactly.
-                5. Extract every invoice line item.
-                6. Extract quantity, unit, unit price and amount.
-                7. Extract subtotal, tax amount, tax rate and grand total.
-                8. Convert the invoice date to yyyy-MM-dd.
-                9. If a text field is missing, return an empty string.
-                10. If a numeric field is missing, return 0.
+                Tax extraction:
+                - Extract CGST, SGST, and IGST as separate amounts when printed.
+                - Use 0 only when the document clearly indicates that a tax component is not applicable or its amount is explicitly zero.
+                - Put other separately labelled tax amounts (for example cess) in otherTaxAmount.
+                - Never put the combined tax total into CGST, SGST, or IGST.
+                - If a numeric value is missing or unreadable, return -1. Do not use 0 to represent unreadable data.
+
+                Numeric fields:
+                - Return the printed numeric value as a JSON number.
+                - Return -1 for any missing or unreadable numeric value, including item quantity, unit price, item amount, subtotal, tax component, and grand total.
+                - Do not calculate or correct financial values.
 
                 Document text:
-
                 %s
                 """.formatted(documentText);
+    }
+
+    private Schema numberSchema() {
+        return Schema.builder().type("NUMBER").build();
     }
 
     private Schema buildInvoiceSchema() {
@@ -90,10 +103,10 @@ public class GeminiLlmServiceImpl implements LlmService {
                 .type("OBJECT")
                 .properties(ImmutableMap.of(
                         "description", Schema.builder().type("STRING").build(),
-                        "quantity", Schema.builder().type("NUMBER").build(),
+                        "quantity", numberSchema(),
                         "unit", Schema.builder().type("STRING").build(),
-                        "unitPrice", Schema.builder().type("NUMBER").build(),
-                        "amount", Schema.builder().type("NUMBER").build()))
+                        "unitPrice", numberSchema(),
+                        "amount", numberSchema()))
                 .required(ImmutableList.of("description", "quantity", "unit", "unitPrice", "amount"))
                 .build();
 
@@ -105,6 +118,17 @@ public class GeminiLlmServiceImpl implements LlmService {
                 .required(ImmutableList.of("name", "gstin"))
                 .build();
 
+        Schema taxesSchema = Schema.builder()
+                .type("OBJECT")
+                .properties(ImmutableMap.of(
+                        "cgstAmount", numberSchema(),
+                        "sgstAmount", numberSchema(),
+                        "igstAmount", numberSchema(),
+                        "otherTaxAmount", numberSchema()))
+                .required(ImmutableList.of(
+                        "cgstAmount", "sgstAmount", "igstAmount", "otherTaxAmount"))
+                .build();
+
         return Schema.builder()
                 .type("OBJECT")
                 .properties(ImmutableMap.of(
@@ -113,13 +137,12 @@ public class GeminiLlmServiceImpl implements LlmService {
                         "invoiceDate", Schema.builder().type("STRING").build(),
                         "customer", Schema.builder().type("STRING").build(),
                         "items", Schema.builder().type("ARRAY").items(itemSchema).build(),
-                        "subtotal", Schema.builder().type("NUMBER").build(),
-                        "taxAmount", Schema.builder().type("NUMBER").build(),
-                        "taxRate", Schema.builder().type("NUMBER").build(),
-                        "grandTotal", Schema.builder().type("NUMBER").build()))
+                        "subtotal", numberSchema(),
+                        "taxes", taxesSchema,
+                        "grandTotal", numberSchema()))
                 .required(ImmutableList.of(
                         "vendor", "invoiceNumber", "invoiceDate", "customer", "items",
-                        "subtotal", "taxAmount", "taxRate", "grandTotal"))
+                        "subtotal", "taxes", "grandTotal"))
                 .build();
     }
 
@@ -135,11 +158,17 @@ public class GeminiLlmServiceImpl implements LlmService {
         List<InvoiceItem> items = extraction.items.stream()
                 .map(item -> new InvoiceItem(
                         item.description,
-                        BigDecimal.valueOf(item.quantity),
+                        toBigDecimal(item.quantity),
                         item.unit,
-                        BigDecimal.valueOf(item.unitPrice),
-                        BigDecimal.valueOf(item.amount)))
+                        toBigDecimal(item.unitPrice),
+                        toBigDecimal(item.amount)))
                 .toList();
+
+        TaxBreakdown taxes = extraction.taxes == null ? null : new TaxBreakdown(
+                toBigDecimal(extraction.taxes.cgstAmount),
+                toBigDecimal(extraction.taxes.sgstAmount),
+                toBigDecimal(extraction.taxes.igstAmount),
+                toBigDecimal(extraction.taxes.otherTaxAmount));
 
         return new Invoice(
                 vendor,
@@ -147,16 +176,18 @@ public class GeminiLlmServiceImpl implements LlmService {
                 parseInvoiceDate(extraction.invoiceDate),
                 extraction.customer,
                 items,
-                BigDecimal.valueOf(extraction.subtotal),
-                BigDecimal.valueOf(extraction.taxAmount),
-                BigDecimal.valueOf(extraction.taxRate),
-                BigDecimal.valueOf(extraction.grandTotal));
+                toBigDecimal(extraction.subtotal),
+                taxes,
+                toBigDecimal(extraction.grandTotal));
     }
 
-    /**
-     * Missing or malformed dates are retained as null so validation can require
-     * manual review instead of failing the entire extraction request.
-     */
+    private BigDecimal toBigDecimal(Double value) {
+        if (value == null || value == MISSING_NUMBER) {
+            return null;
+        }
+        return BigDecimal.valueOf(value);
+    }
+
     private LocalDate parseInvoiceDate(String invoiceDate) {
         if (invoiceDate == null || invoiceDate.isBlank()) {
             return null;
