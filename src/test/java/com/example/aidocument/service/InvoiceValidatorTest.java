@@ -175,4 +175,53 @@ class InvoiceValidatorTest {
         assertNull(new TaxBreakdown(
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null).totalTax());
     }
+
+    @Test
+    void shouldValidateInvoiceWithOnlyCombinedPrintedTaxLine() {
+        TaxBreakdown taxes = new TaxBreakdown(
+                null, null, null, null, new BigDecimal("3870"));
+
+        assertEquals(new BigDecimal("3870"), taxes.totalTax());
+
+        Invoice invoice = new Invoice(
+                new Vendor("NORTHWIND OFFICE SUPPLIES PVT. LTD.", "27AABCN1234F1Z5"),
+                "NW-2026-1042",
+                LocalDate.of(2026, 12, 10),
+                "Apex Technology Services Pvt. Ltd.",
+                List.of(
+                        new InvoiceItem("Laptop stand - aluminum", new BigDecimal("5"), "",
+                                new BigDecimal("1200"), new BigDecimal("6000")),
+                        new InvoiceItem("Wireless keyboard", new BigDecimal("3"), "",
+                                new BigDecimal("2500"), new BigDecimal("7500")),
+                        new InvoiceItem("USB-C docking station", new BigDecimal("2"), "",
+                                new BigDecimal("4000"), new BigDecimal("8000"))),
+                new BigDecimal("21500"),
+                taxes,
+                new BigDecimal("25370"));
+
+        InvoiceValidationResult result = validator.validate(invoice);
+
+        assertTrue(result.valid(), result.errors().toString());
+        assertTrue(result.errors().isEmpty());
+    }
+
+    @Test
+    void shouldKeepComponentTaxValidationForExistingBreakdown() {
+        TaxBreakdown taxes = new TaxBreakdown(
+                new BigDecimal("1935"), new BigDecimal("1935"),
+                BigDecimal.ZERO, BigDecimal.ZERO);
+
+        assertEquals(new BigDecimal("3870"), taxes.totalTax());
+
+        Invoice invoice = new Invoice(
+                new Vendor("NORTHWIND OFFICE SUPPLIES PVT. LTD.", "27AABCN1234F1Z5"),
+                "NW-2026-1042",
+                LocalDate.of(2026, 12, 10),
+                "Apex Technology Services Pvt. Ltd.",
+                List.of(new InvoiceItem("Goods", BigDecimal.ONE, "",
+                        new BigDecimal("21500"), new BigDecimal("21500"))),
+                new BigDecimal("21500"), taxes, new BigDecimal("25370"));
+
+        assertTrue(validator.validate(invoice).valid());
+    }
 }
