@@ -101,4 +101,43 @@ class InvoiceValidatorTest {
         assertFalse(result.valid());
         assertTrue(result.errors().stream().anyMatch(error -> error.contains("Grand total mismatch")));
     }
+    @Test
+    void shouldValidateIgstWithoutCgstOrSgst() {
+        Invoice invoice = new Invoice(
+                new Vendor("ABC Traders", "27ABCDE1234F1Z5"),
+                "INV-IGST-001",
+                LocalDate.of(2026, 8, 10),
+                "XYZ Engineering",
+                List.of(new InvoiceItem("Steel", BigDecimal.ONE, "KG",
+                        new BigDecimal("100"), new BigDecimal("100"))),
+                new BigDecimal("100"),
+                new TaxBreakdown(BigDecimal.ZERO, BigDecimal.ZERO,
+                        new BigDecimal("18"), BigDecimal.ZERO),
+                new BigDecimal("118"));
+
+        InvoiceValidationResult result = validator.validate(invoice);
+
+        assertTrue(result.valid(), result.errors().toString());
+    }
+
+    @Test
+    void shouldRejectIgstTogetherWithCgstOrSgst() {
+        Invoice invoice = new Invoice(
+                new Vendor("ABC Traders", "27ABCDE1234F1Z5"),
+                "INV-MIXED-TAX-001",
+                LocalDate.of(2026, 8, 10),
+                "XYZ Engineering",
+                List.of(new InvoiceItem("Steel", BigDecimal.ONE, "KG",
+                        new BigDecimal("100"), new BigDecimal("100"))),
+                new BigDecimal("100"),
+                new TaxBreakdown(new BigDecimal("9"), new BigDecimal("9"),
+                        new BigDecimal("18"), BigDecimal.ZERO),
+                new BigDecimal("136"));
+
+        InvoiceValidationResult result = validator.validate(invoice);
+
+        assertFalse(result.valid());
+        assertTrue(result.errors().stream()
+                .anyMatch(error -> error.contains("IGST cannot be charged together")));
+    }
 }
