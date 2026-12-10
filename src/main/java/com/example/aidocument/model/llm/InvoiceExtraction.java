@@ -5,40 +5,33 @@ import java.util.List;
 public class InvoiceExtraction {
 
     public VendorExtraction vendor;
-
     public String invoiceNumber;
-
     public String invoiceDate;
-
     public String customer;
-
     public List<ItemExtraction> items;
 
-    public double subtotal;
+    // Gemini uses -1 for a numeric value it cannot read; conversion maps it to null.
+    public Double subtotal;
+    public TaxExtraction taxes;
+    public Double grandTotal;
 
-    public double taxAmount;
-
-    public double taxRate;
-
-    public double grandTotal;
+    public static class TaxExtraction {
+        public Double cgstAmount;
+        public Double sgstAmount;
+        public Double igstAmount;
+        public Double otherTaxAmount;
+    }
 
     public static class VendorExtraction {
-
         public String name;
-
         public String gstin;
     }
 
     public static class ItemExtraction {
-
         public String description;
-
-        public double quantity;
-
+        public Double quantity;
         public String unit;
-
-        public double unitPrice;
-
-        public double amount;
+        public Double unitPrice;
+        public Double amount;
     }
 }
