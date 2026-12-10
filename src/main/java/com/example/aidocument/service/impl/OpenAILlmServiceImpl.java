@@ -100,7 +100,7 @@ public class OpenAILlmServiceImpl implements LlmService {
                 If a text field cannot be read, return an empty string. Return only the structured fields.
                 OCR document text:
                 %s
-
+                """.formatted(documentText);
     }
 
     private Invoice convertToInvoice(InvoiceExtraction extraction) {
