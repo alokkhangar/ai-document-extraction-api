@@ -20,6 +20,7 @@ public class InvoiceExtraction {
         public Double sgstAmount;
         public Double igstAmount;
         public Double otherTaxAmount;
+        public Double combinedTaxAmount;
     }
 
     public static class VendorExtraction {
