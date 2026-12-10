@@ -4,6 +4,15 @@ target/
 !**/src/main/**/target/
 !**/src/test/**/target/
 
+### Secrets and local configuration ###
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+config/secrets/
+
 ### STS ###
 .apt_generated
 .classpath
