@@ -104,7 +104,12 @@ public class GeminiLlmServiceImpl implements LlmService {
                 - Do not derive subtotal or grand total from line items or taxes.
 
                 Tax extraction:
-                - Extract CGST, SGST, and IGST as separate amounts when printed.
+                - If the invoice prints a single combined line such as "Tax (18%): INR 3870.00" without a
+                  component breakdown, put that exact printed amount in combinedTaxAmount.
+                - In that case set cgstAmount, sgstAmount, igstAmount, and otherTaxAmount to -1 (unknown).
+                - Do not classify a combined GST/tax total as otherTaxAmount.
+                - If the invoice prints a component breakdown, extract CGST, SGST, and IGST separately when printed,
+                  and set combinedTaxAmount to -1.
                 - For an intra-state invoice where CGST and SGST are explicitly shown, set IGST to 0 because it is
                   not applicable. For an inter-state invoice where IGST is explicitly shown, set CGST and SGST to 0.
                 - Set otherTaxAmount to 0 only when no additional tax component is shown or indicated.
@@ -155,9 +160,10 @@ public class GeminiLlmServiceImpl implements LlmService {
                         "cgstAmount", numberSchema(),
                         "sgstAmount", numberSchema(),
                         "igstAmount", numberSchema(),
-                        "otherTaxAmount", numberSchema()))
+                        "otherTaxAmount", numberSchema(),
+                        "combinedTaxAmount", numberSchema()))
                 .required(ImmutableList.of(
-                        "cgstAmount", "sgstAmount", "igstAmount", "otherTaxAmount"))
+                        "cgstAmount", "sgstAmount", "igstAmount", "otherTaxAmount", "combinedTaxAmount"))
                 .build();
 
         return Schema.builder()
@@ -199,7 +205,8 @@ public class GeminiLlmServiceImpl implements LlmService {
                 toBigDecimal(extraction.taxes.cgstAmount),
                 toBigDecimal(extraction.taxes.sgstAmount),
                 toBigDecimal(extraction.taxes.igstAmount),
-                toBigDecimal(extraction.taxes.otherTaxAmount));
+                toBigDecimal(extraction.taxes.otherTaxAmount),
+                toBigDecimal(extraction.taxes.combinedTaxAmount));
 
         return new Invoice(
                 vendor,
