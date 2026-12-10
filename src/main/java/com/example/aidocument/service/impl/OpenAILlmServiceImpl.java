@@ -97,7 +97,11 @@ public class OpenAILlmServiceImpl implements LlmService {
                 - Never derive missing totals from line items or taxes.
 
                 Tax extraction:
-                - Extract CGST, SGST, and IGST separately when printed.
+                - If the invoice prints one combined line such as "Tax (18%): INR 3870.00" without a component
+                  breakdown, put that exact amount in combinedTaxAmount and use -1 for all component fields.
+                - Do not classify a combined GST/tax total as otherTaxAmount.
+                - If a component breakdown is printed, extract CGST, SGST, and IGST separately and use -1
+                  for combinedTaxAmount.
                 - If CGST and SGST are explicitly shown for an intra-state invoice, set IGST to 0 as not applicable.
                 - If IGST is explicitly shown for an inter-state invoice, set CGST and SGST to 0 as not applicable.
                 - Set otherTaxAmount to 0 only when no additional tax is shown or indicated.
@@ -135,7 +139,8 @@ public class OpenAILlmServiceImpl implements LlmService {
                 toBigDecimal(extraction.taxes.cgstAmount),
                 toBigDecimal(extraction.taxes.sgstAmount),
                 toBigDecimal(extraction.taxes.igstAmount),
-                toBigDecimal(extraction.taxes.otherTaxAmount));
+                toBigDecimal(extraction.taxes.otherTaxAmount),
+                toBigDecimal(extraction.taxes.combinedTaxAmount));
 
         return new Invoice(
                 vendor,
