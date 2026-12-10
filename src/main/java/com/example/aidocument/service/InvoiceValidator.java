@@ -119,7 +119,7 @@ public class InvoiceValidator {
             return;
         }
         if (invoice.subtotal() == null || invoice.taxes() == null
-                || hasMissingTaxComponent(invoice.taxes())) {
+                || invoice.taxes().totalTax() == null) {
             return;
         }
 
@@ -128,10 +128,5 @@ public class InvoiceValidator {
             errors.add("Grand total mismatch. Expected: " + expectedGrandTotal
                     + ", Actual: " + invoice.grandTotal());
         }
-    }
-
-    private boolean hasMissingTaxComponent(TaxBreakdown taxes) {
-        return taxes.cgstAmount() == null || taxes.sgstAmount() == null
-                || taxes.igstAmount() == null || taxes.otherTaxAmount() == null;
     }
 }
