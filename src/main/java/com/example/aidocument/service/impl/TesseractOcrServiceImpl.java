@@ -95,13 +95,13 @@ public class TesseractOcrServiceImpl implements OcrService {
                     // totals near the bottom. Re-read these regions separately so
                     // full-page layout segmentation does not bury small text.
                     if (bestVariant.contains("-0-")) {
-                        String headerText = runOcr(crop(enhanced, 0, 0.38), 6);
-                        String summaryText = runOcr(crop(enhanced, 0.55, 0.45), 6);
+                        String headerText = runRegionOcr(enhanced, 0, 0.38);
+                        String summaryText = runRegionOcr(enhanced, 0.55, 0.45);
                         if (headerText != null && !headerText.isBlank()) {
-                            bestText += "\\n\\n[HEADER REGION OCR - top 38%]\\n" + headerText;
+                            bestText += "\n\n[HEADER REGION OCR - top 38%]\n" + headerText;
                         }
                         if (summaryText != null && !summaryText.isBlank()) {
-                            bestText += "\\n\\n[FINANCIAL SUMMARY REGION OCR - bottom 45%]\\n" + summaryText;
+                            bestText += "\n\n[FINANCIAL SUMMARY REGION OCR - bottom 45%]\n" + summaryText;
                         }
                     }
 
@@ -127,6 +127,16 @@ public class TesseractOcrServiceImpl implements OcrService {
         }
 
         return extractedText.toString().trim();
+    }
+
+    private String runRegionOcr(BufferedImage source, double yFraction, double heightFraction)
+            throws TesseractException {
+        BufferedImage region = crop(source, yFraction, heightFraction);
+        try {
+            return runOcr(region, 6);
+        } finally {
+            region.flush();
+        }
     }
 
     private BufferedImage crop(BufferedImage source, double yFraction, double heightFraction) {
